@@ -1,0 +1,705 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Source Shelf - Admin Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="app.css">
+  <style>
+    .tab-strip {
+      display: flex;
+      gap: 0.45rem;
+      margin-bottom: 1.1rem;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .tab-group {
+      display: flex;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 1.25rem;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.9rem 1rem;
+    }
+    .stat-val {
+      font-size: 1.55rem;
+      font-weight: 700;
+      line-height: 1.2;
+      color: var(--ink);
+    }
+    .stat-lbl {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 0.2rem;
+    }
+    .bar-actions {
+      display: flex;
+      gap: 0.6rem;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      margin-bottom: 0.95rem;
+    }
+    .bar-actions input[type="search"] {
+      max-width: 360px;
+    }
+    .table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+    }
+    th, td {
+      padding: 0.7rem 0.9rem;
+      text-align: left;
+      border-bottom: 1px solid var(--surface-subtle);
+      vertical-align: middle;
+    }
+    th {
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      background: #fafbfc;
+    }
+    tr:last-child td {
+      border-bottom: 0;
+    }
+    .num {
+      text-align: right;
+    }
+    .danger-btn {
+      color: var(--bad-fg);
+      border-color: var(--bad-bg);
+    }
+    .danger-btn:hover:not(:disabled) {
+      background: var(--bad-bg);
+      border-color: var(--bad-fg);
+      color: var(--bad-fg);
+    }
+    .status-banner {
+      padding: 0.6rem 0.9rem;
+      border-radius: var(--radius);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 1rem;
+    }
+    .login-card {
+      max-width: 400px;
+      margin: 3.5rem auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.5rem;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .check-row input {
+      width: auto;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar" id="topbar"></header>
+  <div class="shell" id="root">
+    <div class="empty-box">Loading admin console...</div>
+  </div>
+  <dialog id="dlg"></dialog>
+
+  <script type="module">
+    const $ = (s) => document.querySelector(s);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+    const TYPES = ['Website', 'Report', 'Journal article', 'Dataset', 'News', 'Book'];
+
+    let tab = 'overview';
+    let me = null;
+    let msg = '';
+    let search = '';
+
+    async function api(p, o = {}) {
+      let r;
+      try {
+        r = await fetch('/api' + p, {
+          method: o.method || 'GET',
+          headers: o.body ? { 'content-type': 'application/json' } : {},
+          body: o.body ? JSON.stringify(o.body) : undefined,
+        });
+      } catch {
+        throw { message: 'Cannot reach the server.' };
+      }
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw { message: d.error || 'Request failed.', fields: d.fields };
+      return d;
+    }
+
+    function showFormErr(form, e) {
+      form.querySelectorAll('.err').forEach((n) => (n.textContent = ''));
+      Object.entries(e.fields || {}).forEach(([k, v]) => {
+        const n = form.querySelector(`.err[data-f="${k}"]`);
+        if (n) n.textContent = v;
+      });
+      const g = form.querySelector('.err.g');
+      if (g) g.textContent = e.message || '';
+    }
+
+    function renderBar() {
+      $('#topbar').innerHTML = `
+        <div class="brand">
+          <span class="brand-name">Source Shelf</span>
+          <span class="brand-sub">Admin Console</span>
+        </div>
+        <div class="top-actions">
+          ${me ? `<span class="brand-sub">${esc(me.name)} (${esc(me.role)})</span>` : ''}
+          <a href="/">Back to register</a>
+          ${me ? '<button class="ghost" id="out-btn">Sign out</button>' : ''}
+        </div>`;
+
+      if ($('#out-btn')) {
+        $('#out-btn').onclick = async () => {
+          await api('/auth/logout', { method: 'POST' });
+          me = null;
+          renderLogin();
+        };
+      }
+    }
+
+    function renderLogin(err = '') {
+      renderBar();
+      $('#root').innerHTML = `
+        <div class="login-card">
+          <h2 style="margin:0 0 .35rem">Admin Sign In</h2>
+          <p class="item-meta" style="margin:0 0 1rem">Sign in with an administrator account to manage accounts, sources, evaluations, lists, and audit records.</p>
+          <form id="login-form" novalidate>
+            <label>Email<input name="email" type="email" required autocomplete="username"></label>
+            <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+            ${err ? `<small class="err" style="margin-bottom:.6rem">${esc(err)}</small>` : ''}
+            <button style="width:100%">Sign in</button>
+          </form>
+        </div>`;
+
+      $('#login-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const body = Object.fromEntries(new FormData(e.target));
+        try {
+          const user = await api('/auth/login', { method: 'POST', body });
+          if (user.role !== 'admin') {
+            await api('/auth/logout', { method: 'POST' });
+            renderLogin('This account does not have administrator privileges.');
+            return;
+          }
+          me = user;
+          msg = '';
+          renderConsole();
+        } catch (x) {
+          renderLogin(x.message);
+        }
+      };
+    }
+
+    function openAccountModal(user = null) {
+      const dlg = $('#dlg');
+      const isEdit = Boolean(user);
+      dlg.innerHTML = `
+        <h2 style="margin:0 0 .85rem">${isEdit ? `Edit Account · ${esc(user.name)}` : 'Create Account'}</h2>
+        <form id="acc-form" novalidate>
+          <label>Full Name<input name="name" value="${esc(user?.name || '')}" required><small class="err" data-f="name"></small></label>
+          <label>Email<input name="email" type="email" value="${esc(user?.email || '')}" required><small class="err" data-f="email"></small></label>
+          <label>Role
+            <select name="role" ${user?.id === me.id ? 'disabled' : ''}>
+              ${['student', 'librarian', 'admin'].map((r) => `<option value="${r}" ${user?.role === r ? 'selected' : ''}>${r}</option>`).join('')}
+            </select>
+            <small class="err" data-f="role"></small>
+          </label>
+          <label>${isEdit ? 'Reset Password (leave blank to keep current)' : 'Password (min 8 chars)'}
+            <input name="password" type="password" autocomplete="new-password">
+            <small class="err" data-f="password"></small>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" name="active" ${(user ? user.active : 1) ? 'checked' : ''} ${user?.id === me.id ? 'disabled' : ''}>
+            Account active
+          </label>
+          <small class="err" data-f="active"></small>
+          <small class="err g"></small>
+          <div class="row-flex" style="margin-top:.85rem">
+            <button>${isEdit ? 'Save changes' : 'Create account'}</button>
+            <button type="button" class="ghost" id="cancel-dlg">Cancel</button>
+          </div>
+        </form>`;
+      dlg.showModal();
+      $('#cancel-dlg').onclick = () => dlg.close();
+      $('#acc-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const payload = {
+          name: fd.get('name'),
+          email: fd.get('email'),
+          role: user?.id === me.id ? me.role : fd.get('role'),
+          active: user?.id === me.id ? true : fd.get('active') === 'on',
+        };
+        const pw = String(fd.get('password') || '');
+        if (!isEdit || pw) payload.password = pw;
+
+        try {
+          if (isEdit) {
+            await api('/admin/users/' + user.id, { method: 'PATCH', body: payload });
+            msg = `Updated account ${user.email}.`;
+          } else {
+            await api('/admin/users', { method: 'POST', body: payload });
+            msg = `Created account ${payload.email}.`;
+          }
+          dlg.close();
+          renderConsole();
+        } catch (x) {
+          showFormErr(e.target, x);
+        }
+      };
+    }
+
+    function openSourceModal(src = null) {
+      const dlg = $('#dlg');
+      const isEdit = Boolean(src);
+      dlg.innerHTML = `
+        <h2 style="margin:0 0 .85rem">${isEdit ? `Edit Source #${src.id}` : 'Add Source'}</h2>
+        <form id="src-form" novalidate>
+          <label>URL<input name="url" type="url" value="${esc(src?.url || '')}" placeholder="https://" required><small class="err" data-f="url"></small></label>
+          <label>Title<input name="title" value="${esc(src?.title || '')}" required><small class="err" data-f="title"></small></label>
+          <label>Type
+            <select name="type">
+              ${TYPES.map((t) => `<option ${src?.type === t ? 'selected' : ''}>${t}</option>`).join('')}
+            </select>
+            <small class="err" data-f="type"></small>
+          </label>
+          <label>Subject<input name="subject" value="${esc(src?.subject || '')}" required><small class="err" data-f="subject"></small></label>
+          <label>Course Code<input name="course" value="${esc(src?.course || '')}" placeholder="Optional"><small class="err" data-f="course"></small></label>
+          <label class="check-row">
+            <input type="checkbox" name="verified" ${src?.verified ? 'checked' : ''}>
+            Librarian / Admin Verified
+          </label>
+          <label style="margin-top:.5rem">Verification Note<input name="verify_note" value="${esc(src?.verify_note || '')}" placeholder="Optional note"></label>
+          <label class="check-row">
+            <input type="checkbox" name="hidden" ${src?.hidden ? 'checked' : ''}>
+            Hidden from public register
+          </label>
+          <small class="err g"></small>
+          <div class="row-flex" style="margin-top:.85rem">
+            <button>${isEdit ? 'Save source' : 'Create source'}</button>
+            <button type="button" class="ghost" id="cancel-dlg">Cancel</button>
+          </div>
+        </form>`;
+      dlg.showModal();
+      $('#cancel-dlg').onclick = () => dlg.close();
+      $('#src-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const payload = {
+          url: fd.get('url'),
+          title: fd.get('title'),
+          type: fd.get('type'),
+          subject: fd.get('subject'),
+          course: fd.get('course'),
+          verified: fd.get('verified') === 'on',
+          verify_note: fd.get('verify_note'),
+          hidden: fd.get('hidden') === 'on',
+        };
+        try {
+          if (isEdit) {
+            await api('/admin/sources/' + src.id, { method: 'PATCH', body: payload });
+            msg = `Updated source #${src.id}.`;
+          } else {
+            await api('/admin/sources', { method: 'POST', body: payload });
+            msg = 'Added source to register.';
+          }
+          dlg.close();
+          renderConsole();
+        } catch (x) {
+          showFormErr(e.target, x);
+        }
+      };
+    }
+
+    async function renderConsole() {
+      renderBar();
+      const tabs = [
+        ['overview', 'Overview'],
+        ['accounts', 'Accounts'],
+        ['sources', 'Sources'],
+        ['evals', 'Evaluations'],
+        ['lists', 'Reading Lists'],
+        ['audit', 'Audit Log'],
+      ];
+
+      $('#root').innerHTML = `
+        <div class="tab-strip">
+          <div class="tab-group">
+            ${tabs.map(([k, l]) => `<button class="ghost tab-btn ${k === tab ? 'active' : ''}" data-tab="${k}">${l}</button>`).join('')}
+          </div>
+          <div class="row-flex">
+            <button class="ghost" id="quick-user-btn">+ New account</button>
+            <button id="quick-src-btn">+ Add source</button>
+          </div>
+        </div>
+        ${msg ? `<div class="status-banner" role="status">${esc(msg)}</div>` : ''}
+        <div id="tab-body"><div class="empty-box">Loading...</div></div>`;
+
+      document.querySelectorAll('.tab-btn').forEach((b) => {
+        b.onclick = () => {
+          tab = b.dataset.tab;
+          search = '';
+          msg = '';
+          renderConsole();
+        };
+      });
+      $('#quick-user-btn').onclick = () => openAccountModal(null);
+      $('#quick-src-btn').onclick = () => openSourceModal(null);
+
+      const body = $('#tab-body');
+
+      try {
+        if (tab === 'overview') {
+          const s = await api('/admin/stats');
+          const stats = [
+            ['Total Accounts', s.users],
+            ['Librarians', s.librarians],
+            ['Total Sources', s.sources],
+            ['Hidden Sources', s.hidden],
+            ['Verified Sources', s.verified],
+            ['Unrated Sources', s.unrated],
+            ['Dead Links', s.dead],
+            ['Evaluations', s.evals],
+            ['Reading Lists', s.lists],
+          ];
+          body.innerHTML = `
+            <div class="stat-grid">
+              ${stats.map(([l, v]) => `
+                <div class="stat-card">
+                  <div class="stat-val">${v}</div>
+                  <div class="stat-lbl">${l}</div>
+                </div>`).join('')}
+            </div>
+            <div class="row-flex">
+              <button id="check-all-btn">Re-check all links</button>
+              <span class="item-meta">Runs in the background across all registered URLs and updates snapshots when content changes.</span>
+            </div>`;
+
+          $('#check-all-btn').onclick = async () => {
+            const res = await api('/admin/check-all', { method: 'POST' });
+            msg = `Queued link checks for ${res.queued} source(s).`;
+            renderConsole();
+          };
+        } else if (tab === 'accounts') {
+          const users = await api('/admin/users?q=' + encodeURIComponent(search));
+          body.innerHTML = `
+            <div class="bar-actions">
+              <input id="acc-search" type="search" value="${esc(search)}" placeholder="Filter accounts by name, email, or role...">
+              <button id="add-acc-btn">Create account</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Account</th>
+                    <th>Role</th>
+                    <th class="num">Sources</th>
+                    <th class="num">Evals</th>
+                    <th class="num">Lists</th>
+                    <th>Status</th>
+                    <th class="num">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${users.map((u) => `
+                    <tr>
+                      <td class="item-meta">#${u.id}</td>
+                      <td>
+                        <div><b>${esc(u.name)}</b></div>
+                        <div class="item-meta">${esc(u.email)}</div>
+                      </td>
+                      <td><span class="badge">${esc(u.role)}</span></td>
+                      <td class="num">${u.sources}</td>
+                      <td class="num">${u.evals}</td>
+                      <td class="num">${u.lists}</td>
+                      <td>${u.active ? '<span class="badge ok">Active</span>' : '<span class="badge bad">Suspended</span>'}</td>
+                      <td class="num">
+                        <div class="row-flex" style="justify-content:flex-end">
+                          <button class="ghost" data-edit-u="${u.id}">Edit</button>
+                          ${u.id === me.id ? '' : `
+                            <button class="ghost" data-tog-u="${u.id}" data-to="${u.active ? 0 : 1}">${u.active ? 'Suspend' : 'Activate'}</button>
+                            <button class="ghost danger-btn" data-del-u="${u.id}">Delete</button>
+                          `}
+                        </div>
+                      </td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>`;
+
+          $('#acc-search').oninput = (e) => { search = e.target.value; renderConsole(); };
+          $('#add-acc-btn').onclick = () => openAccountModal(null);
+
+          document.querySelectorAll('[data-edit-u]').forEach((b) => {
+            const u = users.find((x) => x.id === Number(b.dataset.editU));
+            b.onclick = () => openAccountModal(u);
+          });
+          document.querySelectorAll('[data-tog-u]').forEach((b) => {
+            b.onclick = async () => {
+              await api('/admin/users/' + b.dataset.togU, { method: 'PATCH', body: { active: b.dataset.to === '1' } });
+              msg = 'Account status updated.';
+              renderConsole();
+            };
+          });
+          document.querySelectorAll('[data-del-u]').forEach((b) => {
+            b.onclick = async () => {
+              if (!confirm('Permanently delete this user account and their reading lists?')) return;
+              await api('/admin/users/' + b.dataset.delU, { method: 'DELETE' });
+              msg = 'Account deleted.';
+              renderConsole();
+            };
+          });
+        } else if (tab === 'sources') {
+          const sources = await api('/admin/sources?q=' + encodeURIComponent(search));
+          body.innerHTML = `
+            <div class="bar-actions">
+              <input id="src-search" type="search" value="${esc(search)}" placeholder="Filter sources by title, URL, subject, or course...">
+              <button id="add-src-tab-btn">Add source</button>
+            </div>
+            ${sources.length ? `
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Source</th>
+                      <th>Type / Subject</th>
+                      <th>HTTP</th>
+                      <th class="num">Score</th>
+                      <th>State</th>
+                      <th class="num">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${sources.map((s) => `
+                      <tr>
+                        <td>
+                          <div><b>${esc(s.title)}</b></div>
+                          <div class="item-meta" style="word-break:break-all">${esc(s.url)}</div>
+                        </td>
+                        <td>
+                          <div>${esc(s.type)}</div>
+                          <div class="item-meta">${esc(s.subject)}${s.course ? ' · ' + esc(s.course) : ''}</div>
+                        </td>
+                        <td>${s.link_status == null ? '<span class="badge warn">Unchecked</span>' : s.link_status > 0 && s.link_status < 400 ? `<span class="badge ok">${s.link_status}</span>` : `<span class="badge bad">${s.link_status || '0'}</span>`}</td>
+                        <td class="num">${s.score ?? '-'} <span class="item-meta">(${s.raters})</span></td>
+                        <td>
+                          <div class="row-flex">
+                            ${s.verified ? '<span class="badge">Verified</span>' : ''}
+                            ${s.hidden ? '<span class="badge warn">Hidden</span>' : '<span class="badge ok">Visible</span>'}
+                          </div>
+                        </td>
+                        <td class="num">
+                          <div class="row-flex" style="justify-content:flex-end">
+                            <button class="ghost" data-edit-s="${s.id}">Edit</button>
+                            <button class="ghost" data-chk-s="${s.id}">Check</button>
+                            <button class="ghost" data-hide-s="${s.id}" data-to="${s.hidden ? 0 : 1}">${s.hidden ? 'Show' : 'Hide'}</button>
+                            <button class="ghost danger-btn" data-del-s="${s.id}">Delete</button>
+                          </div>
+                        </td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>` : '<div class="empty-box">No sources match that filter.</div>'}`;
+
+          $('#src-search').oninput = (e) => { search = e.target.value; renderConsole(); };
+          $('#add-src-tab-btn').onclick = () => openSourceModal(null);
+
+          document.querySelectorAll('[data-edit-s]').forEach((b) => {
+            const s = sources.find((x) => x.id === Number(b.dataset.editS));
+            b.onclick = () => openSourceModal(s);
+          });
+          document.querySelectorAll('[data-chk-s]').forEach((b) => {
+            b.onclick = async () => {
+              b.disabled = true;
+              await api(`/admin/sources/${b.dataset.chkS}/check`, { method: 'POST' });
+              msg = `Checked link for source #${b.dataset.chkS}.`;
+              renderConsole();
+            };
+          });
+          document.querySelectorAll('[data-hide-s]').forEach((b) => {
+            b.onclick = async () => {
+              await api('/admin/sources/' + b.dataset.hideS, { method: 'PATCH', body: { hidden: b.dataset.to === '1' } });
+              msg = 'Source visibility updated.';
+              renderConsole();
+            };
+          });
+          document.querySelectorAll('[data-del-s]').forEach((b) => {
+            b.onclick = async () => {
+              if (!confirm('Delete this source and all associated evaluations and list entries?')) return;
+              await api('/admin/sources/' + b.dataset.delS, { method: 'DELETE' });
+              msg = 'Source deleted.';
+              renderConsole();
+            };
+          });
+        } else if (tab === 'evals') {
+          const evals = await api('/admin/evals?q=' + encodeURIComponent(search));
+          body.innerHTML = `
+            <div class="bar-actions">
+              <input id="eval-search" type="search" value="${esc(search)}" placeholder="Filter evaluations by source, reviewer, or note...">
+            </div>
+            ${evals.length ? `
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Source</th>
+                      <th>Reviewer</th>
+                      <th>CRAAP</th>
+                      <th class="num">Avg</th>
+                      <th>Note</th>
+                      <th class="num">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${evals.map((ev) => `
+                      <tr>
+                        <td><b>${esc(ev.source_title)}</b></td>
+                        <td>
+                          <div>${esc(ev.user_name)}</div>
+                          <div class="item-meta">${esc(ev.user_email)}</div>
+                        </td>
+                        <td class="item-meta">${ev.cur}/${ev.rel}/${ev.aut}/${ev.acc}/${ev.pur}</td>
+                        <td class="num"><b>${ev.avg_score}</b></td>
+                        <td>${esc(ev.note || '—')}</td>
+                        <td class="num">
+                          <button class="ghost danger-btn" data-del-e="${ev.source_id}:${ev.user_id}">Delete</button>
+                        </td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>` : '<div class="empty-box">No evaluations found.</div>'}`;
+
+          $('#eval-search').oninput = (e) => { search = e.target.value; renderConsole(); };
+          document.querySelectorAll('[data-del-e]').forEach((b) => {
+            b.onclick = async () => {
+              if (!confirm('Remove this CRAAP evaluation?')) return;
+              const [sid, uid] = b.dataset.delE.split(':');
+              await api(`/admin/evals/${sid}/${uid}`, { method: 'DELETE' });
+              msg = 'Evaluation deleted.';
+              renderConsole();
+            };
+          });
+        } else if (tab === 'lists') {
+          const lists = await api('/admin/lists');
+          body.innerHTML = lists.length ? `
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Title</th>
+                    <th>Owner</th>
+                    <th>Public Link</th>
+                    <th class="num">Sources</th>
+                    <th class="num">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${lists.map((l) => `
+                    <tr>
+                      <td><b>${esc(l.title)}</b></td>
+                      <td>
+                        <div>${esc(l.owner_name)}</div>
+                        <div class="item-meta">${esc(l.owner_email)}</div>
+                      </td>
+                      <td><a href="/?list=${esc(l.slug)}" target="_blank" rel="noopener noreferrer">/?list=${esc(l.slug)}</a></td>
+                      <td class="num">${l.items}</td>
+                      <td class="num">
+                        <button class="ghost danger-btn" data-del-l="${l.id}">Delete</button>
+                      </td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>` : '<div class="empty-box">No reading lists created yet.</div>';
+
+          document.querySelectorAll('[data-del-l]').forEach((b) => {
+            b.onclick = async () => {
+              if (!confirm('Delete this reading list?')) return;
+              await api('/admin/lists/' + b.dataset.delL, { method: 'DELETE' });
+              msg = 'Reading list deleted.';
+              renderConsole();
+            };
+          });
+        } else {
+          const logs = await api('/admin/audit?q=' + encodeURIComponent(search));
+          body.innerHTML = `
+            <div class="bar-actions">
+              <input id="audit-search" type="search" value="${esc(search)}" placeholder="Filter audit log by action, actor, or detail...">
+            </div>
+            ${logs.length ? `
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Time (UTC)</th>
+                      <th>Actor</th>
+                      <th>Action</th>
+                      <th>Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${logs.map((l) => `
+                      <tr>
+                        <td class="item-meta">${esc(l.at)}</td>
+                        <td>${esc(l.name || 'System')}</td>
+                        <td><span class="badge">${esc(l.action)}</span></td>
+                        <td>${esc(l.detail || '')}</td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>` : '<div class="empty-box">No audit log entries match that filter.</div>'}`;
+
+          $('#audit-search').oninput = (e) => { search = e.target.value; renderConsole(); };
+        }
+      } catch (e) {
+        body.innerHTML = `<div class="empty-box"><p>${esc(e.message)}</p><button id="retry-tab">Retry</button></div>`;
+        $('#retry-tab').onclick = renderConsole;
+      }
+    }
+
+    me = await api('/me').catch(() => null);
+    if (me && me.role === 'admin') renderConsole();
+    else renderLogin(me ? 'This account does not have administrator privileges.' : '');
+  </script>
+</body>
+</html>
