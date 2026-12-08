@@ -869,14 +869,14 @@ app.use((err, req, res, next) => {
 });
 
 const port = Number(process.env.PORT) || 3000;
-const server = app.listen(port, '127.0.0.1', () => {
+const server = app.listen(port, '0.0.0.0', () => {
   if (!db.prepare('SELECT 1 FROM users').get()) {
     const pw = process.env.ADMIN_PASSWORD || rnd(6);
     const email = (process.env.ADMIN_EMAIL || 'admin@sourceshelf.local').toLowerCase();
     db.prepare('INSERT INTO users(email,name,hash,role) VALUES(?,?,?,?)').run(email, 'Administrator', hashPw(pw), 'admin');
     console.log(`First run. Admin account created: ${email} / ${pw}  (set ADMIN_EMAIL and ADMIN_PASSWORD to choose your own)`);
   }
-  console.log(`Source Shelf on http://localhost:${port}  (admin: /admin)`);
+  console.log(`Source Shelf on 0.0.0.0:${port}  (admin: /admin)`);
 });
 
 server.on('error', (e) => {
